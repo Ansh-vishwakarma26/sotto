@@ -68,6 +68,26 @@ class HelperTest(unittest.TestCase):
     def test_identical_translation_passes(self):
         self.assertEqual(checker.check_translation(SOURCE, TRANSLATION, "T"), [])
 
+    def test_matching_alert_types_pass(self):
+        source = SOURCE.replace(
+            "> [!WARNING]\n> Careful.",
+            "> [!NOTE]\n> Note.\n\n> [!TIP]\n> Tip.\n\n> [!IMPORTANT]\n> Important.\n\n> [!CAUTION]\n> Caution.\n\n> [!WARNING]\n> Careful.",
+        )
+        self.assertEqual(checker.check_translation(source, source, "T"), [])
+
+    def test_changed_alert_type_fails_with_mismatched_types(self):
+        source = SOURCE.replace("> [!WARNING]", "> [!IMPORTANT]")
+        translated = source.replace("> [!IMPORTANT]", "> [!TIP]")
+        errors = checker.check_translation(source, translated, "T")
+        self.assertTrue(any("IMPORTANT: 0 instead of 1" in error for error in errors), errors)
+        self.assertTrue(any("TIP: 1 instead of 0" in error for error in errors), errors)
+
+    def test_alert_marker_inside_fenced_code_does_not_count(self):
+        source = SOURCE + "\n```md\n> [!WARNING]\n```\n"
+        translated = source.replace("\n> [!WARNING]\n> Careful.", "")
+        errors = checker.check_translation(source, translated, "T")
+        self.assertTrue(any("WARNING: 0 instead of 1" in error for error in errors), errors)
+
     def test_changed_code_block_fails(self):
         bad = TRANSLATION.replace(
             "sotto init   # comment",

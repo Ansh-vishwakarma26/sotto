@@ -136,6 +136,7 @@ NAV_FILES = frozenset((SOURCE,) + TRANSLATIONS)
 
 FENCE_RE = re.compile(r"^```")
 HEADING_RE = re.compile(r"^(#{1,6})\s")
+ALERT_RE = re.compile(r"^\s*>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$")
 URL_RE = re.compile(r"https?://[^\s)<>\]`\"']+")
 LINK_DST_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
 CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -334,7 +335,26 @@ def describe_table_difference(source_tables, trans_tables, source_name):
 
 
 def admonitions(text):
-    return text.count("[!WARNING]")
+    markers = Counter()
+    in_fence = False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+        elif not in_fence:
+            match = ALERT_RE.match(line)
+            if match:
+                markers[match.group(1)] += 1
+    return markers
+
+
+def describe_admonition_difference(source_markers, trans_markers, source_name):
+    types = sorted(set(source_markers) | set(trans_markers))
+    differences = [
+        f"{alert}: {trans_markers[alert]} instead of {source_markers[alert]}"
+        for alert in types
+        if source_markers[alert] != trans_markers[alert]
+    ]
+    return f"admonition markers differ from {source_name} ({'; '.join(differences)})"
 
 
 def check_translation(source_text, trans_text, name, source_name=SOURCE):
@@ -370,8 +390,12 @@ def check_translation(source_text, trans_text, name, source_name=SOURCE):
             f"{name}: {describe_table_difference(tables(source_text), tables(trans_text), source_name)}"
         )
 
-    if admonitions(source_text) != admonitions(trans_text):
-        errors.append(f"{name}: admonition markers differ from {source_name}")
+    source_admonitions = admonitions(source_text)
+    trans_admonitions = admonitions(trans_text)
+    if source_admonitions != trans_admonitions:
+        errors.append(
+            f"{name}: {describe_admonition_difference(source_admonitions, trans_admonitions, source_name)}"
+        )
 
     if readme and f"({source_name})" not in trans_text:
         errors.append(f"{name}: missing link back to {source_name}")
