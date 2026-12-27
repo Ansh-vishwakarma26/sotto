@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+command -v Xvfb >/dev/null 2>&1 || {
+    echo "clipboard X11 smoke test requires Xvfb (for example, package xvfb)" >&2
+    exit 1
+}
+command -v xprop >/dev/null 2>&1 || {
+    echo "clipboard X11 smoke test requires xprop (for example, package x11-utils)" >&2
+    exit 1
+}
+
+# Pick a display that is unlikely to collide, then remove it with the Xvfb process.
+display_number=$((100 + (BASHPID % 100)))
+display=":${display_number}"
+
+Xvfb "$display" -screen 0 1280x800x24 -ac -nolisten tcp >/tmp/sotto-xvfb."$BASHPID".log 2>&1 &
+xvfb_pid=$!
+log_file=/tmp/sotto-xvfb."$BASHPID".log
+cleanup() {
+    kill "$xvfb_pid" 2>/dev/null || true
+    wait "$xvfb_pid" 2>/dev/null || true
+    rm -f "$log_file"
+}
+trap cleanup EXIT INT TERM
+
+for _ in $(seq 1 50); do
+    if xprop -display "$display" -root >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+xprop -display "$display" -root >/dev/null 2>&1 || {
+    cat "$log_file" >&2
+    echo "Xvfb did not become ready" >&2
+    exit 1
+}
+
+cd "$ROOT"
+cargo build --locked -p sotto-cli --bin sotto --quiet
+unset WAYLAND_DISPLAY
+
+# Keep the environment assignment and command together so the helper inherits both.
+env DISPLAY="$display" \
+    SOTTO_RUN_CLIPBOARD_X11=1 \
+    SOTTO_CLIPBOARD_CLEAR_AFTER_MS=250 \
+    SOTTO_CLIPBOARD_HELPER_EXE="$ROOT/target/debug/sotto" \
+    cargo test --locked -p sotto-cli --test clipboard_x11 -- --ignored --nocapture

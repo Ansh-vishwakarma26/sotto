@@ -4,6 +4,7 @@
 //! It owns the platform clipboard until the 45-second lifetime expires.
 
 use std::io::{self, BufRead, Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -23,7 +24,10 @@ pub fn copy(text: &str) -> Result<()> {
             "cannot copy text containing a NUL byte".into(),
         ));
     }
-    let exe = std::env::current_exe().map_err(|e| Error::Io(e.to_string()))?;
+    let exe = std::env::var_os("SOTTO_CLIPBOARD_HELPER_EXE")
+        .map(PathBuf::from)
+        .map(Ok)
+        .unwrap_or_else(|| std::env::current_exe().map_err(|e| Error::Io(e.to_string())))?;
     let mut child = Command::new(exe)
         .arg("__clipboard-helper")
         .stdin(Stdio::piped())
@@ -103,7 +107,13 @@ pub fn run_helper() -> Result<()> {
         .write_all(b"READY\n")
         .map_err(|e| Error::Io(e.to_string()))?;
     io::stdout().flush().ok();
-    clear_after(&text, || std::thread::sleep(CLEAR_AFTER), &mut clipboard);
+    let expiry = std::env::var("SOTTO_CLIPBOARD_CLEAR_AFTER_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|milliseconds| *milliseconds > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(CLEAR_AFTER);
+    clear_after(&text, || std::thread::sleep(expiry), &mut clipboard);
     text.zeroize();
     Ok(())
 }
